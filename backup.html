@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>DFR — Data Backup</title>
+<script type="module" src="firebase-helper.js"></script>
+<script type="module" src="auth-guard.js"></script>
+<style>
+  body{font-family:system-ui,Segoe UI,Arial,sans-serif;background:#0b1220;color:#e5e7eb;margin:0;padding:24px;}
+  .card{max-width:680px;margin:40px auto;background:#111a2e;border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:24px;}
+  h1{margin:0 0 6px;font-size:22px;} p{color:#94a3b8;line-height:1.5;}
+  button{background:#2563eb;color:#fff;border:0;border-radius:10px;padding:12px 20px;font-size:16px;cursor:pointer;margin-top:10px;}
+  button:disabled{opacity:.5;cursor:default;}
+  table{width:100%;border-collapse:collapse;margin-top:16px;font-size:14px;}
+  td,th{padding:6px 8px;border-bottom:1px solid rgba(255,255,255,.08);text-align:left;}
+  .ok{color:#4ade80;} .bad{color:#f87171;} .warn{background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.35);color:#fde68a;border-radius:10px;padding:10px 12px;margin-top:14px;font-size:14px;}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>DFR data backup</h1>
+  <p>Downloads everything stored in the database (clients, partners, pricing, counters, links) as one file.</p>
+  <button id="go">Download full backup</button>
+  <div id="status" style="margin-top:14px;"></div>
+  <table id="tbl" style="display:none"><thead><tr><th>Record</th><th>Size</th></tr></thead><tbody></tbody></table>
+  <div class="warn">The backup contains partner bank details and client data. Keep it on your own computer or a private drive. Never upload it to GitHub or send it by WhatsApp.</div>
+</div>
+<script>
+document.getElementById('go').addEventListener('click', async function () {
+  var btn = this, st = document.getElementById('status');
+  btn.disabled = true; st.innerHTML = 'Reading database…';
+  try {
+    await window.dfrAuthReady;
+    var keys = await window.cloudStorage.getAllKeys();
+    if (!keys || !keys.length) { st.innerHTML = '<span class="bad">No records came back. Nothing was downloaded. Check that you are signed in, then try again.</span>'; btn.disabled = false; return; }
+    keys.sort();
+    var out = { exportedAt: new Date().toISOString(), project: 'dynamic-fleet-reporting', collection: 'fleet-storage', records: {} };
+    var failed = [];
+    var tbody = document.querySelector('#tbl tbody'); tbody.innerHTML = '';
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      st.innerHTML = 'Reading ' + (i + 1) + ' of ' + keys.length + '…';
+      var v = await window.cloudStorage.getItem(k);
+      if (v === null || v === undefined) { failed.push(k); }
+      out.records[k] = v;
+      var size = JSON.stringify(v === undefined ? null : v).length;
+      var tr = document.createElement('tr');
+      tr.innerHTML = '<td>' + k.replace(/</g, '&lt;') + '</td><td>' + (size > 1024 ? (size / 1024).toFixed(1) + ' KB' : size + ' B') + '</td>';
+      tbody.appendChild(tr);
+    }
+    document.getElementById('tbl').style.display = '';
+    var blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'dfr-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    st.innerHTML = '<span class="ok">Done: ' + keys.length + ' records saved to your Downloads folder.</span>' +
+      (failed.length ? '<br><span class="bad">Could not read: ' + failed.join(', ') + '</span>' : '');
+  } catch (e) {
+    st.innerHTML = '<span class="bad">Backup failed: ' + String(e).replace(/</g, '&lt;') + '</span>';
+  }
+  btn.disabled = false;
+});
+</script>
+</body>
+</html>
