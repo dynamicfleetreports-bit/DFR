@@ -14,6 +14,11 @@ window.dfrAuthReady.then(function (user) {
         return;
     }
     injectSignedInBadge(user);
+    // Merge visitor messages (partner sign-ups etc.) and refresh the public mirror.
+    import('./mirror-sync.js').then(function (m) { return m.run(); }).catch(function (e) {
+        console.error('mirror-sync failed', e);
+        if (window.__dfrInboxResolve) window.__dfrInboxResolve();
+    });
 });
 
 function injectSignedInBadge(user) {

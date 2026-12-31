@@ -83,6 +83,29 @@ window.cloudStorage = {
     }
 };
 
+// ── Inbox gate (owner pages) ────────────────────────────────────────────────
+// Visitors' partner sign-ups / PIN changes / agreement signatures arrive as
+// "inbox" messages. mirror-sync.js merges them into REFERRAL_PARTNERS right
+// after the owner signs in. The first read of REFERRAL_PARTNERS on a page waits
+// (max 15 s) for that merge so no page ever works from stale partner data.
+(function () {
+    var cs = window.cloudStorage;
+    window.__dfrOrigStorage = {
+        getItem:    cs.getItem.bind(cs),
+        setItem:    cs.setItem.bind(cs),
+        removeItem: cs.removeItem.bind(cs),
+        getAllKeys: cs.getAllKeys.bind(cs)
+    };
+    window.DFR_INBOX_DONE = new Promise(function (res) { window.__dfrInboxResolve = res; });
+    window.dfrAuthReady.then(function (u) { if (!u) window.__dfrInboxResolve(); });
+    cs.getItem = async function (key) {
+        if (key === 'REFERRAL_PARTNERS') {
+            await Promise.race([window.DFR_INBOX_DONE, new Promise(function (r) { setTimeout(r, 15000); })]);
+        }
+        return window.__dfrOrigStorage.getItem(key);
+    };
+})();
+
 window.db = db;
 window.firestoreDoc = doc;
 window.firestoreGetDoc = getDoc;

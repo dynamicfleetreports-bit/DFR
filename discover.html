@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <script type="module" src="firebase-helper.js"></script>
+    <script type="module" src="public-storage.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Free Fleet Audit | Dynamic Fleet Reporting</title>
@@ -311,7 +311,6 @@ const APPS_URL = 'https://script.google.com/macros/s/AKfycbx8r_qkYyGtq25WUfTw1W0
 let _refCode     = null;
 let _partnerName = null;
 let _partnerId   = null;
-let _partnerEmail = null;
 
 function getUrlParam(name) {
     return new URLSearchParams(window.location.search).get(name);
@@ -335,7 +334,6 @@ async function init() {
         if (partner) {
             _partnerName  = partner.name;
             _partnerId    = partner.id;
-            _partnerEmail = partner.email || null;
             // Also store partner id in sessionStorage
             try { sessionStorage.setItem('dfr_partnerId', partner.id); } catch(e) {}
             const banner = document.getElementById('partnerBanner');
@@ -413,71 +411,32 @@ async function submitAudit() {
     const speedFile   = document.getElementById('f-speed-file').files[0];
     const usageFile   = document.getElementById('f-usage-file').files[0];
 
-    setLoading(true, 'Checking for duplicates\u2026');
-
-    // Duplicate check
-    try {
-        await waitFor(() => typeof cloudStorage !== 'undefined');
-        const existing = JSON.parse(await cloudStorage.getItem('FLEET_CLIENTS')) || [];
-        const dupe = existing.find(c =>
-            c.company.toUpperCase().trim() === company ||
-            (email && c.email && c.email.toLowerCase().trim() === email)
-        );
-        if (dupe) {
-            setLoading(false);
-            if (dupe.status === 'active') {
-                showAlert('Great news \u2014 ' + dupe.company + ' is already an active DFR client! Contact us at 082 705 5920 if you have questions about your account.', 'warn');
-            } else {
-                showAlert(company + ' has already submitted an audit request. Our team will be in touch shortly. If you have not heard from us, call 082 705 5920.', 'warn');
-            }
-            return;
-        }
-    } catch(e) {
-        // Firebase unavailable - proceed without duplicate check
-    }
-
     setLoading(true, 'Saving your audit request\u2026');
 
-    // Save to Firebase
-    const now      = new Date().toISOString();
-    const clientId = 'WEB-' + company.replace(/\s+/g,'-').replace(/[^A-Z0-9-]/g,'') + '-' + Date.now();
-
-    const newClient = {
-        id:               clientId,
-        company:          company,
-        contactName:      contactName,
-        email:            email,
-        contactTel:       tel,
-        fleetSize:        fleetSize,
-        vehicleTypes:     vehTypes,
-        manualDataNote:   manualData || '',
-        referredByClient: referredBy || null,
-        referralCode:     _refCode   || null,
-        referralPartnerId:_partnerId  || null,
-        city:             'NATIONAL',
-        fuelPrice:        22.50,
-        speedLimit:       80,
-        targetCons:       2.3,
-        status:           'prospect',
-        auditStatus:      'not-started',
-        source:           'web-form',
-        createdAt:        now,
-        speedCsvNote:     speedFile  ? speedFile.name  : null,
-        usageCsvNote:     usageFile  ? usageFile.name  : null,
-        countryCode:      countryCode,
-        currency:         countryCode === 'US' ? 'USD' : countryCode === 'GB' ? 'GBP' : countryCode === 'AU' ? 'AUD' : countryCode === 'AE' ? 'AED' : countryCode === 'EU' ? 'EUR' : 'ZAR',
-    };
-
-    let savedToFirebase = false;
-    try {
-        await waitFor(() => typeof cloudStorage !== 'undefined');
-        const all = JSON.parse(await cloudStorage.getItem('FLEET_CLIENTS')) || [];
-        all.push(newClient);
-        await cloudStorage.setItem('FLEET_CLIENTS', JSON.stringify(all));
-        savedToFirebase = true;
-    } catch(e) {
-        console.warn('Firebase save failed:', e);
+    // Save to the Google Sheet. The same call checks for duplicates, so visitors no
+    // longer need (or get) any direct access to the database.
+    const res = await sheetNew({
+        company:  company,
+        contact:  contactName,
+        email:    email,
+        fleet:    fleetSize,
+        types:    vehTypes,
+        speedCsv: speedFile ? speedFile.name : '',
+        usageCsv: usageFile ? usageFile.name : '',
+        manual:   manualData || '',
+        tel:      tel,
+        refBy:    _refCode || referredBy || ''
+    });
+    if (res && res.success && res.action === 'duplicate') {
+        setLoading(false);
+        if (String(res.status || '').toLowerCase() === 'active') {
+            showAlert('Great news \u2014 ' + company + ' is already an active DFR client! Contact us at 082 705 5920 if you have questions about your account.', 'warn');
+        } else {
+            showAlert(company + ' has already submitted an audit request. Our team will be in touch shortly. If you have not heard from us, call 082 705 5920.', 'warn');
+        }
+        return;
     }
+    const savedOk = !!(res && res.success);
 
     // WhatsApp notification
     setLoading(true, 'Sending notification\u2026');
@@ -494,18 +453,9 @@ async function submitAudit() {
     if (speedFile)  waMsg += '\uD83D\uDCC4 Speed CSV: ' + speedFile.name + '\n';
     if (usageFile)  waMsg += '\uD83D\uDCC4 Usage CSV: ' + usageFile.name + '\n';
     waMsg += '\u2014\u2014\u2014\u2014\u2014\u2014\u2014\u2014\u2014\u2014\n';
-    waMsg += savedToFirebase ? '\u2705 Saved to Firebase' : '\u26A0\uFE0F Firebase save failed \u2014 check manually';
+    waMsg += savedOk ? '\u2705 Saved to the Google Sheet' : '\u26A0\uFE0F Sheet save not confirmed \u2014 check the sheet manually';
 
     try { await notifyWA(waMsg); } catch(e) {}
-    // Short heads-up to the referring partner (no prospect contact details)
-    if (_partnerEmail) {
-        const pMsg = '\uD83C\uDF89 New referral from your DFR link\n\nCompany: ' + company + '\nFleet: ' + fleetSize + ' vehicles\n\nWe will contact them within 24 hours. Track progress in your partner portal:\nhttps://dynamicfleetreports-bit.github.io/DFR/partner-portal.html?ref=' + _refCode;
-        try { await notifyWA(pMsg, _partnerEmail); } catch(e) {}
-    }
-
-    // Update Google Sheet status
-    setLoading(true, 'Almost done\u2026');
-    try { await sheetRequest('new', company, 'Prospect'); } catch(e) {}
 
     setLoading(false);
     showSuccess(company, referredBy);
@@ -553,6 +503,20 @@ function notifyWA(msg, toEmail) {
         s.onerror = () => res();
         document.body.appendChild(s);
         setTimeout(res, 5000);
+    });
+}
+
+function sheetNew(fields) {
+    return new Promise((res) => {
+        const cb = '_scb' + Date.now();
+        const t  = setTimeout(() => { delete window[cb]; res(null); }, 9000);
+        window[cb] = (r) => { clearTimeout(t); delete window[cb]; res(r || null); };
+        let q = '?action=new&callback=' + cb;
+        Object.keys(fields).forEach(k => { q += '&' + k + '=' + encodeURIComponent(fields[k] == null ? '' : fields[k]); });
+        const s = document.createElement('script');
+        s.src = APPS_URL + q;
+        s.onerror = () => { clearTimeout(t); res(null); };
+        document.body.appendChild(s);
     });
 }
 
